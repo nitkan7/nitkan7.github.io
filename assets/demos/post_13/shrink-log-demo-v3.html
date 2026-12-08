@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What happens during a data file shrink?</title>
+<style>
+body{margin:0;padding:14px;font-family:system-ui,sans-serif;background:#fff;color:#222;font-size:14px;max-width:680px}
+button{padding:8px 14px;margin:0 6px 6px 0;border:1px solid #999;border-radius:6px;background:#fff;color:#222;cursor:pointer}
+#now{min-height:3em;margin:6px 0;font-size:15px}
+svg{width:100%;height:auto;display:block}
+.chip{display:inline-block;padding:3px 10px;margin-right:6px;border-radius:12px;background:#eee}
+.chip.hit{background:#f2c14e}
+#bar{display:flex;height:22px;background:#eee;border-radius:4px;overflow:hidden;margin:6px 0}
+#bar div{border-right:1px solid #fff;box-sizing:border-box}
+#last{min-height:1.4em}
+small{color:#666}
+.chip.ph{margin-right:4px}.chip.ph.hit{background:#222;color:#fff}
+</style>
+</head>
+<body>
+<button id="prev">Previous step</button><button id="next">Next step</button><button id="rest">Move the rest</button><button id="reset">Reset</button>
+<div style="margin-top:4px"><span class="chip ph">1 Pick</span><span class="chip ph">2 Copy</span><span class="chip ph">3 Repoint</span><span class="chip ph">4 Free (separately)</span><span class="chip ph">Cut file</span> <span id="count"></span></div>
+<div id="now" aria-live="polite"></div>
+<svg id="pic" viewBox="0 0 640 230" role="img" aria-label="Parent index page pointing to data pages in a file, with links in index order"></svg>
+<div><span class="chip" id="maps">Space maps (which slots are in use)</span></div>
+<div style="margin-top:12px">Transaction log: <span style="color:#c0561b">orange = your rows</span>, <span style="color:#3b76c4">blue = pointers</span>, <span style="color:#a67c00">yellow = space maps</span></div>
+<div id="bar"></div>
+<div id="last"></div>
+<small>Simplified picture with made-up data. The orange share (about three quarters) roughly follows one lab test with one big row per page.</small>
+<script>
+const $=id=>document.getElementById(id);
+const start=[1,2,3,4,0,0,0,0,0,0,5,6,7,8,0,0], target=10;
+const moves=[[13,4],[12,5],[11,6],[10,7]];
+const colors={copy:'#e8862e',ptr:'#3b76c4',alloc:'#f2c14e'};
+const steps=[];
+moves.forEach(([from,to])=>{
+  const p=start[from];
+  steps.push({p,from,text:'Page '+p+' sits past the target ✂. Shrink finds an empty slot near the front.'});
+  steps.push({p,from,copy:to,hit:['PFS','IAM'],log:[['alloc',1,'Mark the new slot as allocated'],['copy',12,'The rows of page '+p+', written to the new slot']],text:'Claim the new slot and copy the rows of page '+p+' into it. The log keeps those rows too.'});
+  steps.push({p,from,repoint:to,log:[['ptr',1,'Update the parent index entry'],['ptr',1,"Update the neighbours' previous/next links"]],text:'Repoint: the parent arrow and the page links jump to the new slot, and the move is saved.'});
+  steps.push({p,free:from,hit:['PFS','IAM','GAM'],log:[['alloc',1,'Deallocate the old slot']],text:'Now, as a separate little job, the old slot is freed. Page '+p+' has moved.'});
+});
+steps.push({cut:true,log:[['alloc',1,'Record the smaller file size']],text:'Cut the file. Follow the lower links: index order now zigzags backwards. That is fragmentation.'});
+let i,cells,where,cut;
+const x=n=>n*40+20;
+function draw(active){
+  let s='<rect x="250" y="4" width="140" height="30" rx="5" fill="#ddd"/><text x="320" y="24" text-anchor="middle" font-size="13">Parent index page</text>';
+  for(let p=1;p<=8;p++){
+    const on=p===active;
+    s+='<line x1="320" y1="34" x2="'+x(where[p])+'" y2="110" stroke="'+(on?'#c0561b':'#bbb')+'" stroke-width="'+(on?3:1)+'"/>';
+  }
+  cells.forEach((c,n)=>{
+    const gone=cut&&n>=target, moved=c&&c!==start[n];
+    s+='<rect x="'+(n*40+2)+'" y="110" width="36" height="42" rx="4" fill="'+(gone?'#fff':c?(moved?'#f8d3ae':'#cfe0f5'):'#eee')+'"'+(gone?' stroke="#bbb" stroke-dasharray="3"':'')+'/>';
+    if(c) s+='<text x="'+x(n)+'" y="137" text-anchor="middle" font-size="16">'+c+'</text>';
+  });
+  for(let p=1;p<8;p++){
+    const a=x(where[p]), b=x(where[p+1]), on=p===active||p+1===active;
+    s+='<path d="M'+a+' 154 Q'+(a+b)/2+' '+(162+Math.abs(b-a)/4)+' '+b+' 154" fill="none" stroke="'+(on?'#c0561b':'#3b76c4')+'" stroke-width="'+(on?2.5:1.2)+'"/>';
+  }
+  s+='<line x1="400" y1="98" x2="400" y2="158" stroke="#c0561b" stroke-dasharray="4"/><text x="406" y="104" font-size="12">✂ target</text>';
+  const mark=(n,t,c)=>{s+='<rect x="'+(n*40+2)+'" y="110" width="36" height="42" rx="4" fill="none" stroke="'+c+'" stroke-width="3"/><text x="'+x(n)+'" y="90" text-anchor="middle" font-size="12" font-weight="bold" fill="'+c+'" stroke="#fff" stroke-width="4" paint-order="stroke">'+t+'</text>';};
+  const st=steps[i-1];
+  if(st&&!st.cut){
+    const [from,to]=moves.find(m=>start[m[0]]===st.p);
+    if(i%4===1) mark(from,'PICK','#c0561b');
+    if(i%4===2){mark(from,'FROM','#c0561b');mark(to,'COPY','#c0561b');}
+    if(i%4===3) mark(to,'NEW HOME','#3b76c4');
+    if(i%4===0) mark(from,'FREED','#a67c00');
+    if(i%4===3) s+='<rect x="250" y="4" width="140" height="30" rx="5" fill="none" stroke="#3b76c4" stroke-width="3"/>';
+  }
+  $('pic').innerHTML=s;
+}
+function chips(hit){$('maps').className='chip'+(hit.length?' hit':'');}
+function phase(){
+  const k=!i?-1:steps[i-1].cut?4:(i-1)%4;
+  document.querySelectorAll('.ph').forEach((e,n)=>e.className='chip ph'+(n===k?' hit':''));
+  $('count').textContent='Step '+i+' of '+steps.length;
+  const added=i&&steps[i-1].log?steps[i-1].log.length:0;
+  [...$('bar').children].forEach((d,n,a)=>d.style.boxShadow=n>=a.length-added?'inset 0 0 0 3px #222':'none');
+}
+function reset(){
+  i=0;cut=false;cells=start.slice();where={};
+  start.forEach((c,n)=>{if(c)where[c]=n;});
+  $('bar').innerHTML='';$('last').textContent='';chips([]);draw();phase();
+  $('now').textContent='Pages 1 to 8 are in index order. Grey arrows: parent to page. Blue links: page to next page. Press Next step.';
+}
+const total=moves.length*16+1;
+function step(){
+  if(i>=steps.length) return;
+  const s=steps[i++];
+  if(s.copy!==undefined) cells[s.copy]=s.p;
+  if(s.repoint!==undefined) where[s.p]=s.repoint;
+  if(s.free!==undefined) cells[s.free]=0;
+  if(s.cut) cut=true;
+  draw(s.p);chips(s.hit||[]);
+  $('now').textContent=s.text;
+  (s.log||[]).forEach(([type,size,label])=>{
+    const d=document.createElement('div');
+    d.style.cssText='width:'+(100*size/total)+'%;background:'+colors[type];
+    d.title=label;$('bar').appendChild(d);
+  });
+  $('last').textContent=s.log?'Just logged: '+s.log.map(l=>l[2]).join('; '):'Nothing logged yet for this page.';
+  phase();
+}
+$("prev").onclick=()=>{const n=i-1;if(n<0)return;reset();while(i<n)step();};
+$("next").onclick=step;
+$('rest').onclick=()=>{while(i<steps.length)step();};
+$('reset').onclick=reset;
+reset();
+</script>
+</body>
+</html>

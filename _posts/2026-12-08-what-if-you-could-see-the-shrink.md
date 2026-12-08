@@ -26,6 +26,8 @@ So, that's that - you can really see where actually the free space is located in
 
 There can be questions regarding the actual implementation, but since all of it is experimental**, right?** I will take the results with a grain of salt and chill. Let’s just go further with the experiment and see how things shrink and move around, since we have come this far…
 
+<small>*Below is a small clickable simulator of shrinks*</small>
+
 <iframe src="/assets/demos/post_13/shrink-log-demo-v3.html"
         title="Step-through demo: what a data file shrink moves and logs"
         style="width:100%; height:580px; border:1px solid #ccc; border-radius:8px;"
@@ -230,6 +232,8 @@ GO
 Once the inserts are done at the start, the data at the end gets ejected off.
 
 All of it does look alien language to me tooo! Just look at the first line - DeallocTempSwapPage, Deallocation happens there. ignore the rest 😅
+
+![image](../assets/img/post_assets/post_13/14-dealloc-then-next-swappage.png)
 
 What next ! Rebuild the Indexes to maintain peace and sanity, as we've blown up the fragmentation. 
 
